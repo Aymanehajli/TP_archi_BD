@@ -1,0 +1,20 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.ipynb_checkpoints/
+
+# Donnees volumineuses
+KboOpenData_*/
+
+# Sorties locales
+ingestion_bronze/data/bronze/
+ingestion_bronze/airflow_home/
+ingestion_bronze/airflow_logs/
+
+# IDE / OS
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
