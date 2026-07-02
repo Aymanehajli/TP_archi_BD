@@ -108,6 +108,6 @@ nb = {
     "cells": cells,
 }
 
-out = Path(__file__).resolve().parents[1] / "belreg_bronze_pipeline.ipynb"
+out = Path(__file__).resolve().parent / "belreg_bronze_pipeline.ipynb"
 out.write_text(json.dumps(nb, ensure_ascii=False, indent=1), encoding="utf-8")
 print(f"Notebook genere : {out}")

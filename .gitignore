@@ -9,9 +9,9 @@ venv/
 KboOpenData_*/
 
 # Sorties locales
-ingestion_bronze/data/bronze/
-ingestion_bronze/airflow_home/
-ingestion_bronze/airflow_logs/
+ingestion/data/bronze/
+ingestion/airflow_home/
+ingestion/airflow_logs/
 
 # IDE / OS
 .idea/

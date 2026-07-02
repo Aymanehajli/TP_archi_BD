@@ -22,7 +22,49 @@ mongodb:
   uri: "mongodb://localhost:27017"
   database: "belreg_catalog"
   enterprises_collection: "enterprises"
+  finale_collection: "enterprise_finale"
+  silver_collection: "enterprise_silver"
   state_collection: "ingestion_state"
+
+silver:
+  batch_size: 5_000
+
+hotellerie:
+  nace_codes:
+    - "55100"
+    - "55201"
+    - "55202"
+    - "55203"
+    - "55204"
+    - "55209"
+    - "55300"
+    - "55400"
+    - "55900"
+  excluded_juridical_forms:
+    - "010"
+    - "011"
+    - "012"
+    - "013"
+    - "014"
+    - "015"
+    - "016"
+    - "017"
+    - "020"
+    - "021"
+    - "022"
+    - "023"
+    - "024"
+    - "025"
+    - "026"
+    - "027"
+    - "028"
+    - "029"
+    - "030"
+    - "070"
+    - "125"
+    - "151"
+    - "153"
+    - "180"
 
 nbb:
   base_url: "https://consult.cbso.nbb.be"
