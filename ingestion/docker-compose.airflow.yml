@@ -28,7 +28,7 @@ services:
       AIRFLOW__CORE__DAGS_FOLDER: /opt/airflow/ingestion_bronze/dags
       AIRFLOW__SCHEDULER__STANDALONE_DAG_PROCESSOR: "true"
       PYTHONPATH: /opt/airflow/ingestion_bronze
-      _PIP_ADDITIONAL_REQUIREMENTS: pandas pyarrow pymongo pyyaml requests
+      _PIP_ADDITIONAL_REQUIREMENTS: pandas pyarrow pymongo pyyaml requests pyspark
       BRONZE_MONGODB_URI: mongodb://host.docker.internal:27017
       BRONZE_KBO_SOURCE_DIR: /opt/airflow/kbo_data
       BRONZE_DEMO_LIMIT_ENTERPRISES: "5000"

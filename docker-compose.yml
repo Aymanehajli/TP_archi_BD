@@ -1,0 +1,56 @@
+services:
+  mongo:
+    image: mongo:7
+    ports:
+      - "27017:27017"
+    volumes:
+      - mongo-data:/data/db
+    restart: unless-stopped
+
+  tor1:
+    image: dperson/torproxy
+    ports:
+      - "9050:9050"
+    restart: unless-stopped
+
+  tor2:
+    image: dperson/torproxy
+    ports:
+      - "9052:9050"
+    restart: unless-stopped
+
+  tor3:
+    image: dperson/torproxy
+    ports:
+      - "9054:9050"
+    restart: unless-stopped
+
+  api:
+    build:
+      context: .
+      dockerfile: api/Dockerfile
+    ports:
+      - "8000:8000"
+    environment:
+      BRONZE_MONGODB_URI: mongodb://mongo:27017
+      TOR_PROXIES: "socks5h://tor1:9050,socks5h://tor2:9050,socks5h://tor3:9050"
+    depends_on:
+      - mongo
+      - tor1
+      - tor2
+      - tor3
+    restart: unless-stopped
+
+  frontend:
+    build:
+      context: ./frontend
+    ports:
+      - "5173:5173"
+    environment:
+      VITE_API_TARGET: http://api:8000
+    depends_on:
+      - api
+    restart: unless-stopped
+
+volumes:
+  mongo-data:

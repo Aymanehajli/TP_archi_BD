@@ -1,4 +1,4 @@
-"""Téléchargements NBB, eJustice et Statuts notaire — module en cours d'extension."""
+"""Téléchargements NBB, eJustice et Statuts notaire."""
 from __future__ import annotations
 
 from pathlib import Path
@@ -7,7 +7,42 @@ from typing import Callable
 import requests
 
 from src.db.mongodb import ArtifactStatus, IngestionState, StateDB
+from src.hdfs_utils import hbb_hdfs_path, hbb_local_mirror, upload_to_hdfs
 from src.kbo_ingestion import hdfs_path
+
+
+def _hdfs_cfg(cfg: dict) -> tuple[str, str, bool, Path]:
+    hdfs = cfg.get("hdfs", {})
+    namenode = hdfs.get("namenode", "hdfs://namenode:8020")
+    base_path = hdfs.get("base_path", "/data")
+    use_fallback = hdfs.get("use_local_fallback", True)
+    mirror_root = Path(cfg["bronze"]["base_path"]) / "_hdfs_mirror"
+    return namenode, base_path, use_fallback, mirror_root
+
+
+def _upload_csv_to_hbb(
+    local_csv: Path,
+    bce_nodot: str,
+    filing_ref: str,
+    year: int,
+    cfg: dict,
+    state_db: StateDB,
+) -> str:
+    """Copie le CSV vers HDFS {bce}/hbb/{ref}.csv et met à jour filings_done."""
+    namenode, hdfs_base, use_fallback, mirror_root = _hdfs_cfg(cfg)
+    hpath = hbb_hdfs_path(hdfs_base, bce_nodot, filing_ref)
+    upload_to_hdfs(
+        local_csv,
+        hpath,
+        namenode,
+        use_local_fallback=use_fallback,
+        local_mirror_root=mirror_root,
+    )
+    state_db.append_filing_done(
+        bce_nodot,
+        {"year": year, "ref": str(filing_ref), "hdfs_path": hpath},
+    )
+    return hpath
 
 
 def download_nbb_deposit(
@@ -16,12 +51,15 @@ def download_nbb_deposit(
     bronze_dir: Path,
     hdfs_prefix: str,
     state_db: StateDB,
+    cfg: dict | None = None,
 ) -> bool:
     """Télécharge un dépôt NBB (PDF + CSV) si absent de la State DB."""
     ref = deposit.get("referenceNumber") or deposit.get("id")
     year = deposit.get("exerciseYear") or deposit.get("fiscalYear")
     if not ref or not year:
         return False
+
+    csv_local_path: Path | None = None
 
     for artifact_type, url_key, subdir, ext in [
         ("pdf", "pdfUrl", "pdfs", "pdf"),
@@ -38,6 +76,10 @@ def download_nbb_deposit(
             year=int(year),
         )
         if state_db.is_done(state):
+            if artifact_type == "csv_nbb":
+                existing = state_db.get(state)
+                if existing and existing.get("local_path"):
+                    csv_local_path = Path(existing["local_path"])
             continue
         state.status = ArtifactStatus.PENDING
         state_db.upsert(state)
@@ -51,9 +93,18 @@ def download_nbb_deposit(
                 dest.write_bytes(r.content)
             hpath = hdfs_path(hdfs_prefix, "nbb", subdir, bce_nodot, f"{year}.{ext}")
             state_db.mark_done(state, hdfs_path=hpath, local_path=str(dest))
+            if artifact_type == "csv_nbb":
+                csv_local_path = dest
         except Exception as e:
             state_db.mark_error(state, str(e))
             return False
+
+    if csv_local_path and cfg:
+        try:
+            _upload_csv_to_hbb(csv_local_path, bce_nodot, str(ref), int(year), cfg, state_db)
+        except Exception:
+            pass
+
     return True
 
 
@@ -139,7 +190,7 @@ def scrape_hotellerie_pending(
             ]
             stats["filings"] += len(recent)
             for deposit in recent:
-                download_nbb_deposit(bce, deposit, bronze_dir, hdfs_prefix, state_db)
+                download_nbb_deposit(bce, deposit, bronze_dir, hdfs_prefix, state_db, cfg=cfg)
             state_db.mark_done(state)
             stats["done"] += 1
             if on_progress:

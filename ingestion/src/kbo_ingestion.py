@@ -34,6 +34,40 @@ def hdfs_path(hdfs_prefix: str, *parts: str) -> str:
     return "/".join([hdfs_prefix.rstrip("/"), *parts])
 
 
+def _iter_kbo_csv_chunks(csv_path: Path, chunk_size: int):
+    """Lit un CSV KBO via csv.reader (tolérant aux lignes tronquées en fin de fichier)."""
+    skipped = 0
+    with open(csv_path, encoding="utf-8", errors="replace", newline="") as f:
+        reader = csv.reader(f)
+        header = next(reader)
+        ncols = len(header)
+        batch: list[list[str]] = []
+        for row in reader:
+            if len(row) != ncols:
+                skipped += 1
+                continue
+            batch.append(row)
+            if len(batch) >= chunk_size:
+                yield pd.DataFrame(batch, columns=header), skipped
+                batch = []
+                skipped = 0
+        if batch:
+            yield pd.DataFrame(batch, columns=header), skipped
+
+
+def _read_kbo_csv_full(csv_path: Path) -> pd.DataFrame:
+    frames = []
+    total_skipped = 0
+    for chunk, skipped in _iter_kbo_csv_chunks(csv_path, chunk_size=500_000):
+        total_skipped += skipped
+        frames.append(chunk)
+    if total_skipped:
+        print(f"  [WARN] {csv_path.name}: {total_skipped} ligne(s) incomplete(s) ignoree(s)")
+    if not frames:
+        return pd.DataFrame()
+    return pd.concat(frames, ignore_index=True)
+
+
 def ingest_kbo_table_to_bronze(
     table: str,
     source_dir: Path,
@@ -88,13 +122,15 @@ def ingest_kbo_table_to_bronze(
 
     try:
         if table == "code":
-            df = pd.read_csv(csv_path, dtype=str)
+            df = _read_kbo_csv_full(csv_path)
             part_path = out_dir / "part-00000.parquet"
             df.to_parquet(part_path, index=False)
             total_rows = len(df)
         else:
             total_rows = 0
-            for i, chunk in enumerate(pd.read_csv(csv_path, dtype=str, chunksize=chunk_size)):
+            for i, (chunk, skipped) in enumerate(_iter_kbo_csv_chunks(csv_path, chunk_size)):
+                if skipped and on_progress:
+                    on_progress(f"    {table}: {skipped} ligne(s) incomplete(s) ignoree(s)")
                 part_path = out_dir / f"part-{i:05d}.parquet"
                 chunk.to_parquet(part_path, index=False)
                 total_rows += len(chunk)
@@ -129,7 +165,7 @@ def seed_enterprises_mongodb(
     total = 0
     batch: list[dict] = []
 
-    for chunk in pd.read_csv(csv_path, dtype=str, chunksize=batch_size):
+    for chunk, _skipped in _iter_kbo_csv_chunks(csv_path, batch_size):
         for _, row in chunk.iterrows():
             if demo_limit and total + len(batch) >= demo_limit:
                 break

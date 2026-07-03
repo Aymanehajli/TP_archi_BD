@@ -13,7 +13,15 @@ ingestion/data/bronze/
 ingestion/airflow_home/
 ingestion/airflow_logs/
 
-# IDE / OS
+# Node
+frontend/node_modules/
+frontend/dist/
+
+# Python API venv
+api/.venv/
+
+# HDFS local mirror
+ingestion/data/bronze/_hdfs_mirror/
 .idea/
 .vscode/
 .DS_Store

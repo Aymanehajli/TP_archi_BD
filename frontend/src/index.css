@@ -1,0 +1,139 @@
+:root {
+  font-family: 'Segoe UI', system-ui, sans-serif;
+  line-height: 1.5;
+  color: #1a1a2e;
+  background: #f5f7fb;
+}
+
+* { box-sizing: border-box; margin: 0; padding: 0; }
+
+body { min-height: 100vh; }
+
+.page {
+  max-width: 960px;
+  margin: 0 auto;
+  padding: 2rem 1.5rem;
+}
+
+h1 { font-size: 1.75rem; margin-bottom: 0.5rem; }
+h2 { font-size: 1.15rem; margin-bottom: 1rem; }
+
+.subtitle { color: #666; margin-bottom: 1.5rem; }
+
+.search-input {
+  width: 100%;
+  padding: 0.75rem 1rem;
+  font-size: 1rem;
+  border: 1px solid #ccc;
+  border-radius: 8px;
+  margin-bottom: 1rem;
+}
+
+.search-results { list-style: none; }
+.search-results li { border-bottom: 1px solid #e0e0e0; }
+.search-results a {
+  display: flex;
+  flex-direction: column;
+  padding: 0.75rem;
+  text-decoration: none;
+  color: inherit;
+}
+.search-results a:hover { background: #eef2ff; }
+
+.card {
+  background: white;
+  border-radius: 10px;
+  padding: 1.25rem;
+  margin-bottom: 1.25rem;
+  box-shadow: 0 1px 4px rgba(0,0,0,0.08);
+}
+
+.card-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 1rem;
+}
+
+.card ul { padding-left: 1.25rem; }
+.card li { margin-bottom: 0.35rem; }
+
+.muted { color: #888; font-size: 0.9rem; }
+.error { color: #c0392b; }
+
+.badge {
+  display: inline-block;
+  background: #eef2ff;
+  color: #3b5bdb;
+  padding: 0.2rem 0.6rem;
+  border-radius: 4px;
+  font-size: 0.85rem;
+  margin-right: 0.5rem;
+}
+
+.enterprise-header { margin-bottom: 1.5rem; }
+.bce { color: #666; font-family: monospace; }
+.address { color: #555; margin-top: 0.5rem; }
+.back-link { color: #3b5bdb; text-decoration: none; display: inline-block; margin-bottom: 1rem; }
+
+.ratios-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.9rem;
+}
+.ratios-table th, .ratios-table td {
+  border: 1px solid #e0e0e0;
+  padding: 0.5rem 0.75rem;
+  text-align: right;
+}
+.ratios-table th:first-child, .ratios-table td:first-child { text-align: left; }
+.ratios-table thead { background: #f0f4ff; }
+
+.sankey-wrapper { margin-top: 0.5rem; }
+.sankey-legend {
+  display: flex;
+  gap: 1.5rem;
+  font-size: 0.85rem;
+  color: #555;
+  margin-bottom: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.year-selector select {
+  padding: 0.3rem 0.5rem;
+  border-radius: 4px;
+  border: 1px solid #ccc;
+}
+
+button {
+  background: #3b5bdb;
+  color: white;
+  border: none;
+  padding: 0.5rem 1rem;
+  border-radius: 6px;
+  cursor: pointer;
+  font-size: 0.9rem;
+}
+button:hover { background: #2f4ac0; }
+
+.spinner-container {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 1rem 0;
+  color: #666;
+}
+
+.spinner {
+  width: 24px;
+  height: 24px;
+  border: 3px solid #e0e0e0;
+  border-top-color: #3b5bdb;
+  border-radius: 50%;
+  animation: spin 0.8s linear infinite;
+}
+
+@keyframes spin { to { transform: rotate(360deg); } }
+
+.statuts-list { list-style: none; padding: 0; }
+.statuts-list li { padding: 0.5rem 0; border-bottom: 1px solid #f0f0f0; }

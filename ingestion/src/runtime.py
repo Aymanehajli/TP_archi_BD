@@ -49,3 +49,26 @@ def get_silver_repos(cfg: dict, db):
         EnterpriseDocumentRepository(db[cfg["mongodb"]["silver_collection"]]),
         StateDB(db[cfg["mongodb"]["state_collection"]]),
     )
+
+
+def get_gold_repos(cfg: dict, db):
+    """Retourne (gold_repo, state_db) pour le pipeline Gold."""
+    from src.db.mongodb import GoldRepository
+
+    return (
+        GoldRepository(db[cfg["gold"]["collection"]]),
+        StateDB(db[cfg["mongodb"]["state_collection"]]),
+    )
+
+
+def get_api_repos(cfg: dict, db):
+    """Repositories pour l'API FastAPI."""
+    from src.db.mongodb import DirigeantsRepository, GoldRepository, StatutsRepository
+
+    return {
+        "silver": EnterpriseDocumentRepository(db[cfg["mongodb"]["silver_collection"]]),
+        "gold": GoldRepository(db[cfg["gold"]["collection"]]),
+        "statuts": StatutsRepository(db[cfg["statuts"]["collection"]]),
+        "dirigeants": DirigeantsRepository(db[cfg["dirigeants"]["collection"]]),
+        "state": StateDB(db[cfg["mongodb"]["state_collection"]]),
+    }

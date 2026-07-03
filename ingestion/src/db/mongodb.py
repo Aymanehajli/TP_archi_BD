@@ -130,6 +130,173 @@ class StateDB:
         )
         return self.is_done(probe)
 
+    def _enterprise_state_key(self, bce: str) -> str:
+        bce_clean = bce.replace(".", "")
+        return f"nbb|enterprise|hotellerie|{bce_clean}"
+
+    def get_enterprise_state(self, bce: str) -> dict | None:
+        return self.col.find_one({"_id": self._enterprise_state_key(bce)})
+
+    def list_done_enterprises(self, source: str = "nbb", limit: int | None = None) -> list[str]:
+        query = {
+            "source": source,
+            "artifact_type": "enterprise",
+            "artifact_id": "hotellerie",
+            "status": ArtifactStatus.DONE.value,
+        }
+        cursor = self.col.find(query, {"bce_number": 1})
+        if limit:
+            cursor = cursor.limit(limit)
+        return [str(d["bce_number"]).replace(".", "") for d in cursor if d.get("bce_number")]
+
+    def get_filings_done(self, bce: str) -> list[dict]:
+        doc = self.get_enterprise_state(bce)
+        if not doc:
+            return []
+        return list(doc.get("metadata", {}).get("filings_done", []))
+
+    def append_filing_done(self, bce: str, filing: dict) -> None:
+        bce_clean = bce.replace(".", "")
+        state = IngestionState(
+            source="nbb",
+            bce_number=bce_clean,
+            artifact_type="enterprise",
+            artifact_id="hotellerie",
+        )
+        existing = self.get(state) or state.to_doc()
+        filings = list(existing.get("metadata", {}).get("filings_done", []))
+        ref = filing.get("ref")
+        if not any(f.get("ref") == ref for f in filings):
+            filings.append(filing)
+        state.status = ArtifactStatus(existing.get("status", ArtifactStatus.DONE.value))
+        state.metadata = dict(existing.get("metadata", {}))
+        state.metadata["filings_done"] = filings
+        state.updated_at = datetime.now(timezone.utc)
+        self.upsert(state)
+
+    def mark_gold_processed(self, bce: str) -> None:
+        doc = self.get_enterprise_state(bce)
+        if not doc:
+            return
+        self.col.update_one(
+            {"_id": doc["_id"]},
+            {"$set": {"metadata.gold_processed_at": datetime.now(timezone.utc)}},
+        )
+
+    def list_enterprises_needing_gold(self, gold_col: Collection) -> list[str]:
+        """Entreprises done dont filings_done > gold last_updated."""
+        bces = self.list_done_enterprises()
+        needing: list[str] = []
+        for bce in bces:
+            filings = self.get_filings_done(bce)
+            if not filings:
+                continue
+            gold_doc = gold_col.find_one({"enterprise_number": bce})
+            if not gold_doc:
+                needing.append(bce)
+                continue
+            gold_at = gold_doc.get("last_updated")
+            enterprise_doc = self.get_enterprise_state(bce)
+            gold_processed = (enterprise_doc or {}).get("metadata", {}).get("gold_processed_at")
+            if gold_processed and gold_at and gold_processed >= gold_at:
+                filing_count = len(filings)
+                year_count = len(gold_doc.get("years", []))
+                if filing_count > year_count:
+                    needing.append(bce)
+            else:
+                needing.append(bce)
+        return needing
+
+
+class GoldRepository:
+    """Couche Gold — indicateurs financiers par entreprise."""
+
+    def __init__(self, collection: Collection):
+        self.col = collection
+        self._ensure_indexes()
+
+    def _ensure_indexes(self) -> None:
+        self.col.create_index("enterprise_number", unique=True)
+        self.col.create_index("last_updated")
+
+    def get(self, enterprise_number: str) -> dict | None:
+        bce = enterprise_number.replace(".", "")
+        return self.col.find_one({"enterprise_number": bce}, {"_id": 0})
+
+    def bulk_upsert(self, documents: list[dict]) -> int:
+        if not documents:
+            return 0
+        ops = []
+        for doc in documents:
+            payload = {k: v for k, v in doc.items() if k != "created_at"}
+            ops.append(
+                UpdateOne(
+                    {"enterprise_number": doc["enterprise_number"]},
+                    {"$set": payload, "$setOnInsert": {"created_at": datetime.now(timezone.utc)}},
+                    upsert=True,
+                )
+            )
+        result = self.col.bulk_write(ops, ordered=False)
+        return result.upserted_count + result.modified_count
+
+    def upsert(self, document: dict) -> None:
+        self.bulk_upsert([document])
+
+
+class StatutsRepository:
+    """Cache des statuts notariaux."""
+
+    def __init__(self, collection: Collection):
+        self.col = collection
+        self._ensure_indexes()
+
+    def _ensure_indexes(self) -> None:
+        self.col.create_index("enterprise_number")
+        self.col.create_index([("enterprise_number", ASCENDING), ("document_id", ASCENDING)], unique=True)
+
+    def get_all(self, enterprise_number: str) -> list[dict]:
+        bce = enterprise_number.replace(".", "")
+        return list(self.col.find({"enterprise_number": bce}, {"_id": 0}))
+
+    def has_data(self, enterprise_number: str) -> bool:
+        bce = enterprise_number.replace(".", "")
+        return self.col.count_documents({"enterprise_number": bce}) > 0
+
+    def upsert_document(self, enterprise_number: str, document: dict) -> None:
+        bce = enterprise_number.replace(".", "")
+        doc_id = document.get("id") or document.get("document_id") or document.get("reference")
+        self.col.update_one(
+            {"enterprise_number": bce, "document_id": str(doc_id)},
+            {"$set": {**document, "enterprise_number": bce, "document_id": str(doc_id)}},
+            upsert=True,
+        )
+
+
+class DirigeantsRepository:
+    """Cache des dirigeants kbopub."""
+
+    def __init__(self, collection: Collection):
+        self.col = collection
+        self._ensure_indexes()
+
+    def _ensure_indexes(self) -> None:
+        self.col.create_index("enterprise_number", unique=True)
+
+    def get(self, enterprise_number: str) -> dict | None:
+        bce = enterprise_number.replace(".", "")
+        return self.col.find_one({"enterprise_number": bce}, {"_id": 0})
+
+    def has_data(self, enterprise_number: str) -> bool:
+        return self.get(enterprise_number) is not None
+
+    def upsert(self, enterprise_number: str, data: dict) -> None:
+        bce = enterprise_number.replace(".", "")
+        self.col.update_one(
+            {"enterprise_number": bce},
+            {"$set": {**data, "enterprise_number": bce, "updated_at": datetime.now(timezone.utc)}},
+            upsert=True,
+        )
+
 
 class EnterpriseRepository:
     """Catalogue des entreprises belges indexées par numéro BCE."""
@@ -197,14 +364,16 @@ class EnterpriseDocumentRepository:
     def bulk_upsert(self, documents: list[dict]) -> int:
         if not documents:
             return 0
-        ops = [
-            UpdateOne(
-                {"EnterpriseNumber": doc["EnterpriseNumber"]},
-                {"$set": doc, "$setOnInsert": {"created_at": datetime.now(timezone.utc)}},
-                upsert=True,
+        ops = []
+        for doc in documents:
+            payload = {k: v for k, v in doc.items() if k != "created_at"}
+            ops.append(
+                UpdateOne(
+                    {"EnterpriseNumber": doc["EnterpriseNumber"]},
+                    {"$set": payload, "$setOnInsert": {"created_at": datetime.now(timezone.utc)}},
+                    upsert=True,
+                )
             )
-            for doc in documents
-        ]
         result = self.col.bulk_write(ops, ordered=False)
         return result.upserted_count + result.modified_count
 

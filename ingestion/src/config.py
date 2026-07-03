@@ -31,5 +31,9 @@ def load_config(path: Path | None = None) -> dict:
         cfg["ingestion"]["demo_limit_enterprises"] = int(demo)
     if tables := os.environ.get("BRONZE_KBO_TABLES"):
         cfg["kbo"]["tables"] = [t.strip() for t in tables.split(",") if t.strip()]
+    if namenode := os.environ.get("BRONZE_HDFS_NAMENODE"):
+        cfg.setdefault("hdfs", {})["namenode"] = namenode
+    if hdfs_base := os.environ.get("BRONZE_HDFS_BASE"):
+        cfg.setdefault("hdfs", {})["base_path"] = hdfs_base
 
     return cfg

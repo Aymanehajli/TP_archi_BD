@@ -78,6 +78,31 @@ ejustice:
 
 statuts:
   base_url: "https://statuts.notaire.be/stapor_v1/enterprise/{bce}/statutes"
+  collection: "enterprise_statuts"
+
+dirigeants:
+  base_url: "https://kbopub.economie.fgov.be/kbopub/zoeknummerform.html"
+  collection: "enterprise_dirigeants"
+
+hdfs:
+  namenode: "hdfs://namenode:8020"
+  base_path: "/data"
+  use_local_fallback: true
+
+gold:
+  collection: "hotel_gold"
+  hbb_subdir: "hbb"
+
+tor:
+  proxies:
+    - "socks5h://localhost:9050"
+    - "socks5h://localhost:9052"
+    - "socks5h://localhost:9054"
+
+api:
+  cors_origins:
+    - "http://localhost:5173"
+    - "http://localhost:3000"
 
 ingestion:
   demo_limit_enterprises: 0
