@@ -1,14 +1,17 @@
-# BelReg — pipelines d'ingestion (Bronze + Silver)
+# BelReg — pipelines d'ingestion (Bronze + Silver + Gold) + API + Frontend
 
-Pipelines d'ingestion pour le registre des entreprises belges (~2M numéros BCE).
+Pipelines d'ingestion pour le registre des entreprises belges (~2M numéros BCE), avec couche Gold (ratios financiers), API FastAPI et frontend React.
 
 | Couche | Rôle |
 |---|---|
 | **Bronze** | CSV KBO → Parquet local/HDFS + catalogue MongoDB |
 | **Silver** | Jointures KBO, nettoyage, labels FR, ciblage hôtellerie |
 | **NBB** | Scraping des dépôts financiers CBSO (2021+) pour le secteur hôtelier |
+| **Gold** | Parsing PCMN, ratios financiers → `hotel_gold` |
+| **API** | FastAPI — recherche, fiches entreprise, SSE statuts, dirigeants |
+| **Frontend** | React + Vite + Redux — Sankey, tableaux de ratios |
 
-Branche : **`ingestion_silver`**
+Branche : **`ingestion_gold`**
 
 ## Vue d'ensemble
 
@@ -24,7 +27,11 @@ Branche : **`ingestion_silver`**
                                               │
                          filtre hôtellerie → StateDB pending
                                               │
-                         scraping NBB CBSO → bronze/nbb/csvs/
+                         scraping NBB CBSO → {bce}/hbb/*.csv
+                                              │
+                         Spark / driver Gold → hotel_gold
+                                              │
+                         API FastAPI ◄────────┴────────► Frontend React
 ```
 
 ### Collections MongoDB
@@ -34,7 +41,10 @@ Branche : **`ingestion_silver`**
 | `enterprises` | Catalogue BCE (bronze) |
 | `enterprise_finale` | Documents enrichis (enterprise + denomination + address + activity + contact) |
 | `enterprise_silver` | Documents nettoyés avec labels FR |
-| `ingestion_state` | Suivi des artefacts (delta detection, scraping NBB) |
+| `ingestion_state` | Suivi des artefacts (delta detection, scraping NBB, `filings_done`) |
+| `hotel_gold` | Ratios financiers par entreprise (tous exercices dans un document) |
+| `enterprise_statuts` | Cache statuts notaire |
+| `enterprise_dirigeants` | Cache dirigeants kbopub |
 
 ### State DB — statuts
 
@@ -45,31 +55,71 @@ Branche : **`ingestion_silver`**
 | `done` | Traité |
 | `error` | Échec (reprise possible) |
 
-## Démarrage rapide
+## Démarrage rapide (Docker — recommandé)
 
-### Installation
+À la racine du projet (`TP_archi_BD/`) :
+
+```bash
+docker compose up -d --build
+```
+
+| Service | URL |
+|---|---|
+| Frontend | http://localhost:5173 |
+| API | http://localhost:8000/api/health |
+| MongoDB | `localhost:27017` |
+
+Peupler MongoDB (depuis la machine hôte, KBO requis) :
 
 ```bash
 cd ingestion
 pip install -r requirements.txt
+pip install -r ../api/requirements.txt
+
+python scripts/run_bronze_ingestion.py --step all --demo 5000
+python scripts/run_silver_pipeline.py --step finale --demo 5000
+python scripts/run_silver_pipeline.py --step silver
+python scripts/seed_demo_gold.py
+
+python scripts/verify_day.py --day all --api-base http://localhost:8000
 ```
 
-### MongoDB (requis pour Silver)
+## Vérification jour par jour
 
 ```bash
+cd ingestion
+python scripts/verify_day.py --day 1    # Bronze
+python scripts/verify_day.py --day 2    # Silver + hôtellerie
+python scripts/verify_day.py --day 3    # Gold + API + Frontend
+python scripts/verify_day.py --day all  # Enchaîne 1 → 2 → 3
+```
+
+Affiche `OK JOUR N` si les critères sont remplis.
+
+## Installation locale (sans Docker)
+
+```bash
+cd ingestion
+pip install -r requirements.txt
+pip install -r requirements-spark.txt   # optionnel — job Spark
+
+# MongoDB
 docker run -d -p 27017:27017 --name mongo-belreg mongo:7
+
+# API (terminal 1)
+cd .. && PYTHONPATH=ingestion:. pip install -r api/requirements.txt
+PYTHONPATH=ingestion:. uvicorn api.main:app --reload --port 8000
+
+# Frontend (terminal 2)
+cd frontend && npm install && npm run dev
 ```
 
-### Vérifications
+### Tests unitaires
 
 ```bash
-# Bronze
 python scripts/test_pipeline.py
-python scripts/run_notebook_demo.py
-
-# Silver
 python scripts/test_silver_pipeline.py
-python scripts/run_notebook_silver.py
+python scripts/test_gold_pipeline.py
 ```
 
 ## Pipeline Bronze (raw → bronze)
@@ -81,33 +131,26 @@ python scripts/run_bronze_ingestion.py --step all --demo 5000
 # Ingestion complète (~2M entreprises, long)
 python scripts/run_bronze_ingestion.py --step all
 
-# Tables ciblées
-python scripts/run_bronze_ingestion.py --step kbo --tables enterprise code
+# Reprise table en erreur
+python scripts/reset_kbo_state.py address --delete-parquet
+python scripts/run_bronze_ingestion.py --step kbo --tables address
 ```
 
 Notebook : `belreg_bronze_pipeline.ipynb`
 
+> Les CSV KBO tronqués (ex. `address.csv`) sont gérés : lignes incomplètes ignorées via `csv.reader`.
+
 ## Pipeline Silver (bronze → silver + hôtellerie + NBB)
 
 ```bash
-# Pipeline complet (démo 5 000 entreprises)
-python scripts/run_silver_pipeline.py --step all --demo 5000
-
-# Étapes individuelles
-python scripts/run_silver_pipeline.py --step finale --demo 1000
+python scripts/run_silver_pipeline.py --step finale --demo 5000
 python scripts/run_silver_pipeline.py --step silver
-python scripts/run_silver_pipeline.py --step hotellerie
+python scripts/run_silver_pipeline.py --step hotellerie --demo 5000
 python scripts/run_silver_pipeline.py --step nbb --limit 20
 python scripts/run_silver_pipeline.py --step status
 ```
 
 Notebook : `belreg_silver_hotellerie.ipynb`
-
-Régénérer le notebook :
-
-```bash
-python build_silver_notebook.py
-```
 
 ### Étapes Silver
 
@@ -116,67 +159,132 @@ python build_silver_notebook.py
 | 1 | `finale` | Jointures KBO bronze → `enterprise_finale` |
 | 2 | `silver` | Normalisation dates, dédup activités, labels FR → `enterprise_silver` |
 | 3 | `hotellerie` | Filtre NACE hôtellerie → StateDB `pending` |
-| 4 | `nbb` | Scraping API CBSO (dépôts ≥ 2021) → `data/bronze/nbb/csvs/` |
+| 4 | `nbb` | Scraping API CBSO (dépôts ≥ 2021) → `{bce}/hbb/` |
 
-> L'API `consult.cbso.nbb.be` peut retourner **403** en local. Exécuter le scraping depuis le cluster Jupyter si nécessaire. La StateDB permet de reprendre sans tout relancer.
+> L'API `consult.cbso.nbb.be` peut retourner **403** en local. Exécuter le scraping depuis le cluster Jupyter. La StateDB permet de reprendre sans tout relancer.
 
 ### Filtre hôtellerie
 
 9 codes NACE : `55100`, `55201`, `55202`, `55203`, `55204`, `55209`, `55300`, `55400`, `55900`
 
-Critères : `Status=AC`, `TypeOfEnterprise=2`, `Classification=MAIN`, formes juridiques publiques exclues (voir `config/config.yaml`).
+Nécessite `activity.csv` dans le dump KBO.
 
-## Airflow (Bronze)
+## Pipeline Gold (NBB → ratios → hotel_gold)
+
+```bash
+# Migration CSV legacy vers layout {bce}/hbb/
+python scripts/migrate_nbb_to_hbb.py
+
+# Calcul ratios (mode driver local)
+python scripts/run_gold_pipeline.py --incremental
+python scripts/run_gold_pipeline.py --bce 0878065378
+
+# Mode Spark cluster
+python scripts/run_gold_pipeline.py --incremental --spark
+
+# Données démo (sans NBB)
+python scripts/seed_demo_gold.py
+```
+
+### Ratios calculés par exercice
+
+| Ratio | Formule |
+|---|---|
+| Marge brute | CA − Achats + Variation stocks |
+| Marge nette (%) | Résultat net / CA × 100 |
+| ROE (%) | Résultat net / Fonds propres × 100 |
+| Ratio de liquidité | Trésorerie / Dettes financières |
+| Taux endettement (%) | Dettes financières / Fonds propres × 100 |
+
+### Schema `hotel_gold`
+
+Un document par entreprise, tous les exercices dans `years[]` :
+
+```json
+{
+  "enterprise_number": "0878065378",
+  "years": [{ "year": 2024, "ca": ..., "ratios": { ... } }],
+  "schema_type": "full",
+  "last_updated": "..."
+}
+```
+
+## API FastAPI
+
+| Route | Description |
+|---|---|
+| `GET /api/health` | Santé |
+| `GET /api/search?q=` | Recherche par nom ou BCE |
+| `GET /api/enterprises/{bce}` | Fiche Silver + Gold |
+| `GET /api/enterprises/{bce}/statuts` | SSE — statuts notaire (cache ou scrape) |
+| `GET /api/enterprises/{bce}/dirigeants` | Dirigeants kbopub (cache ou scrape) |
+
+Scrapers : `api/scrapers/notaire.py` (Tor), `api/scrapers/kbopub.py`.
+
+## Frontend React
+
+- **Recherche** (`/`) — debounce 300 ms
+- **Fiche entreprise** (`/enterprise/:bce`) — infos Silver, Sankey, ratios, statuts SSE, dirigeants
+
+```bash
+cd frontend
+npm install
+npm run dev        # http://localhost:5173
+npm run build      # production
+```
+
+## Airflow
+
+### Bronze
 
 ```bash
 docker compose -f docker-compose.airflow.yml up -d
 ```
 
-Interface : **http://localhost:8081** — `admin` / `admin`
-
+Interface : **http://localhost:8081** — `admin` / `admin`  
 DAG : `belreg_bronze_kbo`
 
-Arrêt :
+### Gold (recalcul annuel)
 
-```bash
-docker compose -f docker-compose.airflow.yml down
-```
+DAG : `belreg_gold_annual` — schedule `@yearly`
 
-Test CLI :
-
-```bash
-export AIRFLOW_HOME=./airflow_home
-airflow dags test belreg_bronze_kbo 2026-06-29
-```
+1. Lister entreprises `status=done`
+2. Détecter nouveaux dépôts NBB
+3. Télécharger dépôts manquants
+4. Job Spark Gold
+5. Marquer `gold_processed`
 
 ## Structure du projet
 
 ```
-ingestion/
-├── config/config.yaml              # KBO, MongoDB, bronze, silver, hotellerie
-├── dags/                           # DAG Airflow bronze
-├── scripts/
-│   ├── run_bronze_ingestion.py     # CLI bronze
-│   ├── run_silver_pipeline.py      # CLI silver + NBB
-│   ├── run_notebook_demo.py        # Démo notebook bronze
-│   ├── run_notebook_silver.py      # Démo notebook silver
-│   ├── test_pipeline.py            # Tests bronze
-│   └── test_silver_pipeline.py     # Tests silver
-├── src/
-│   ├── kbo_ingestion.py            # CSV KBO → Parquet bronze
-│   ├── bronze_reader.py            # Lecture Parquet bronze
-│   ├── enterprise_finale.py        # Jointures → enterprise_finale
-│   ├── silver_transform.py         # Nettoyage → enterprise_silver
-│   ├── code_labels.py              # Labels FR depuis code.csv
-│   ├── hotellerie.py               # Filtre hôtellerie → StateDB
-│   ├── nbb_ingestion.py            # Scraping NBB CBSO
-│   ├── runtime.py                  # Connexions MongoDB
-│   └── db/                         # State DB + repositories
-├── belreg_bronze_pipeline.ipynb
-├── belreg_silver_hotellerie.ipynb
-├── build_notebook.py
-├── build_silver_notebook.py
-└── data/bronze/                    # sortie locale (générée)
+TP_archi_BD/
+├── docker-compose.yml              # mongo + tor + api + frontend
+├── api/                            # FastAPI backend
+│   ├── main.py
+│   ├── routers/
+│   └── scrapers/
+├── frontend/                       # React + Vite + Redux
+└── ingestion/
+    ├── config/config.yaml
+    ├── dags/
+    │   ├── belreg_bronze_kbo_dag.py
+    │   └── belreg_gold_annual_dag.py
+    ├── spark/gold_ratios_job.py
+    ├── scripts/
+    │   ├── run_bronze_ingestion.py
+    │   ├── run_silver_pipeline.py
+    │   ├── run_gold_pipeline.py
+    │   ├── verify_day.py           # Gates J1/J2/J3
+    │   ├── migrate_nbb_to_hbb.py
+    │   ├── seed_demo_gold.py
+    │   └── reset_kbo_state.py
+    └── src/
+        ├── pcmn_parser.py          # Parsing CSV PCMN NBB
+        ├── gold_ratios.py          # Calcul ratios
+        ├── hdfs_utils.py           # Upload {bce}/hbb/
+        ├── kbo_ingestion.py
+        ├── nbb_ingestion.py
+        └── db/mongodb.py           # GoldRepository, StateDB
 ```
 
 ## Configuration
@@ -187,28 +295,32 @@ Fichier `config/config.yaml` :
 |---|---|
 | `kbo.source_dir` | Dossier `KboOpenData_*_Full` |
 | `mongodb.uri` | Connexion MongoDB |
-| `mongodb.finale_collection` | Collection `enterprise_finale` |
-| `mongodb.silver_collection` | Collection `enterprise_silver` |
-| `bronze.base_path` | Répertoire bronze local |
-| `silver.batch_size` | Taille des lots MongoDB |
-| `hotellerie.nace_codes` | Codes NACE secteur hôtelier |
-| `nbb.min_year` | Année minimale des dépôts NBB |
+| `gold.collection` | Collection `hotel_gold` |
+| `hdfs.base_path` | Chemin HDFS (`/data`) |
+| `hdfs.use_local_fallback` | Miroir local si pas de cluster |
+| `tor.proxies` | Proxies SOCKS5 pour notaire.be |
+| `api.cors_origins` | Origines CORS frontend |
 
-Variables d'environnement (prioritaires sur le YAML) :
+Variables d'environnement :
 
 | Variable | Effet |
 |---|---|
-| `BRONZE_CONFIG_PATH` | Chemin vers un autre fichier de config |
 | `BRONZE_MONGODB_URI` | URI MongoDB |
 | `BRONZE_KBO_SOURCE_DIR` | Dossier source KBO |
-| `BRONZE_DEMO_LIMIT_ENTERPRISES` | Limite entreprises en mode démo |
-| `BRONZE_KBO_TABLES` | Tables KBO séparées par des virgules |
+| `BRONZE_HDFS_NAMENODE` | Namenode HDFS |
+| `TOR_PROXIES` | Proxies Tor (séparés par virgule) |
+| `VITE_API_TARGET` | Proxy API frontend (Docker) |
 
 ## Feuille de route
 
 - [x] Ingestion KBO → bronze Parquet + catalogue MongoDB
 - [x] Couche Silver : `enterprise_finale` + `enterprise_silver`
 - [x] Filtre hôtellerie + scraping NBB CBSO (2021+)
-- [ ] DAG NBB Airflow avec delta detection
-- [ ] DAG eJustice + Statuts notaire
-- [ ] Couche Gold (indicateurs)
+- [x] Couche Gold (`hotel_gold`, ratios PCMN, job Spark)
+- [x] API FastAPI (recherche, fiche, SSE statuts, dirigeants)
+- [x] Frontend React (Sankey, ratios, SSE)
+- [x] Docker Compose (mongo, tor, api, frontend)
+- [x] DAG Gold annuel (`belreg_gold_annual`)
+- [x] Script de vérification jour par jour (`verify_day.py`)
+- [ ] DAG NBB Airflow avec delta detection complet
+- [ ] Dump KBO complet (`activity.csv`, `contact.csv`)
